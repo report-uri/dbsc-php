@@ -226,6 +226,25 @@ check('previous value accepted before previousCookieExpiresAt', $server->boundCo
 check('previous value rejected once previousCookieExpiresAt has passed', !$server->boundCookieMatches($prevDead, ctx($sid, [], ['__Host-dbsc' => $cookie1])));
 check('current value still matches even after previous expired', $server->boundCookieMatches($prevDead, ctx($sid, [], ['__Host-dbsc' => $cookie2])));
 
+// Server-side lifetime of the CURRENT value: Max-Age only limits the browser, so a stolen
+// cookie replayed while the real browser is idle must be refused once issue time + max-age +
+// leeway has passed, with no refresh in between. Defaults: 300s max-age + 30s leeway.
+$currentAged = static fn (int $age): Binding => new Binding('u', 'sid', $cookie2, 'pem', 'ES256', 'chal', time(), time(), time() - $age);
+check('current value accepted just inside max-age + leeway', $server->boundCookieMatches($currentAged(320), ctx($sid, [], ['__Host-dbsc' => $cookie2])));
+check('current value refused once max-age + leeway has passed, no refresh needed', !$server->boundCookieMatches($currentAged(331), ctx($sid, [], ['__Host-dbsc' => $cookie2])));
+$noLeeway = new DbscServer(new Config(cookieName: '__Host-dbsc', cookieExpiryLeewaySeconds: 0), new InMemoryStore());
+check('leeway is configurable: 0 refuses at max-age', !$noLeeway->boundCookieMatches($currentAged(301), ctx($sid, [], ['__Host-dbsc' => $cookie2])));
+check('leeway 0 still accepts inside max-age', $noLeeway->boundCookieMatches($currentAged(290), ctx($sid, [], ['__Host-dbsc' => $cookie2])));
+foreach ([-1, 61] as $badLeeway) {
+	$leewayRejected = false;
+	try {
+		new Config(cookieExpiryLeewaySeconds: $badLeeway);
+	} catch (\InvalidArgumentException) {
+		$leewayRejected = true;
+	}
+	check("Config rejects cookieExpiryLeewaySeconds = $badLeeway", $leewayRejected);
+}
+
 $chal2 = $server->issueRefreshChallenge(ctx($sid));
 preg_match('/^"([^"]+)"; id="([^"]+)"$/', $chal2->headers['Secure-Session-Challenge'], $cm2);
 $ref2 = $server->refresh($device->refreshJwt($cm2[1]), ctx($sid, ['Sec-Secure-Session-Id' => $cm2[2]]));

@@ -311,7 +311,9 @@ final class DbscServer
 
 	/**
 	 * Constant-time comparison of the presented bound cookie against the stored value (which
-	 * rotates every refresh) — not mere presence.
+	 * rotates every refresh) — not mere presence. The stored value's lifetime is enforced here
+	 * too: the cookie's Max-Age only limits the browser, so the current value is refused once
+	 * its issue time plus the max-age and leeway has passed, whether or not a refresh happened.
 	 */
 	public function boundCookieMatches(Binding $binding, RequestContext $ctx): bool
 	{
@@ -320,7 +322,13 @@ final class DbscServer
 			return false;
 		}
 		if ($binding->cookieValue !== '' && hash_equals($binding->cookieValue, $presented)) {
-			return true;
+			// A legitimate browser stops sending the cookie at Max-Age and refreshes with the
+			// device key. A value still presented after that is a replay: without this check
+			// it would keep matching for as long as the real browser stays idle or offline.
+			$expiresAt = $binding->cookieIssuedAt
+				+ $this->config->cookieMaxAgeSeconds
+				+ $this->config->cookieExpiryLeewaySeconds;
+			return time() < $expiresAt;
 		}
 		// Accept the single immediately-previous cookie value until the instant it would itself
 		// have expired in the browser. The bound cookie rotates on every refresh, but the
