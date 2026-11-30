@@ -331,7 +331,9 @@ final class DbscServer
 			return time() < $expiresAt;
 		}
 		// Accept the single immediately-previous cookie value until the instant it would itself
-		// have expired in the browser. The bound cookie rotates on every refresh, but the
+		// have expired in the browser, plus the same leeway the current value gets (a request
+		// sent with it just before expiry is in flight either way).
+		// The bound cookie rotates on every refresh, but the
 		// refresh round-trip is a propagation window: a request that left the browser just
 		// before it stored the rotated Set-Cookie still legitimately carries the prior value.
 		// Rejecting it as a stolen cookie terminates legitimate sessions whenever a normal
@@ -341,7 +343,7 @@ final class DbscServer
 		// refresh without the device-bound key, so it still hard-fails at the next refresh.
 		if (
 			$binding->previousCookieValue !== ''
-			&& time() < $binding->previousCookieExpiresAt
+			&& time() < $binding->previousCookieExpiresAt + $this->config->cookieExpiryLeewaySeconds
 			&& hash_equals($binding->previousCookieValue, $presented)
 		) {
 			return true;

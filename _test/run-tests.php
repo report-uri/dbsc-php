@@ -221,9 +221,11 @@ check('an unrelated value never matches', !$server->boundCookieMatches($bindingN
 // Cookie-rotation overlap: the immediately-previous value is accepted only until the instant
 // it would itself have expired in the browser, and only one level deep.
 $prevLive = new Binding('u', 'sid', $cookie2, 'pem', 'ES256', 'chal', time(), time(), time(), $cookie1, time() + 60);
-$prevDead = new Binding('u', 'sid', $cookie2, 'pem', 'ES256', 'chal', time(), time(), time(), $cookie1, time() - 1);
+$prevLeeway = new Binding('u', 'sid', $cookie2, 'pem', 'ES256', 'chal', time(), time(), time(), $cookie1, time() - 20);
+$prevDead = new Binding('u', 'sid', $cookie2, 'pem', 'ES256', 'chal', time(), time(), time(), $cookie1, time() - 31);
 check('previous value accepted before previousCookieExpiresAt', $server->boundCookieMatches($prevLive, ctx($sid, [], ['__Host-dbsc' => $cookie1])));
-check('previous value rejected once previousCookieExpiresAt has passed', !$server->boundCookieMatches($prevDead, ctx($sid, [], ['__Host-dbsc' => $cookie1])));
+check('previous value accepted inside the leeway past previousCookieExpiresAt', $server->boundCookieMatches($prevLeeway, ctx($sid, [], ['__Host-dbsc' => $cookie1])));
+check('previous value rejected once previousCookieExpiresAt + leeway has passed', !$server->boundCookieMatches($prevDead, ctx($sid, [], ['__Host-dbsc' => $cookie1])));
 check('current value still matches even after previous expired', $server->boundCookieMatches($prevDead, ctx($sid, [], ['__Host-dbsc' => $cookie2])));
 
 // Server-side lifetime of the CURRENT value: Max-Age only limits the browser, so a stolen
@@ -244,6 +246,29 @@ foreach ([-1, 61] as $badLeeway) {
 	}
 	check("Config rejects cookieExpiryLeewaySeconds = $badLeeway", $leewayRejected);
 }
+
+// A refresh must reset the deadline: the rotated value's lifetime runs from the refresh, not
+// from registration. If it did not, every session would be terminated at max-age + leeway.
+$storeD = new InMemoryStore();
+$serverD = new DbscServer(new Config(cookieName: '__Host-dbsc'), $storeD);
+$devD = new FakeDevice();
+$sidD = 'session-deadline';
+$regD = $serverD->buildRegistrationHeaderResponse(ctx($sidD));
+preg_match('/challenge="([^"]+)"/', $regD->headers['Secure-Session-Registration'], $md);
+$cookieD1 = $serverD->register($devD->registrationJwt($md[1]), ctx($sidD))->cookies[0]->value;
+$bD = $serverD->getBinding(ctx($sidD));
+$storeD->putBinding($sidD, new Binding(
+	$bD->userId, $bD->sessionIdentifier, $bD->cookieValue, $bD->publicKeyPem, $bD->algorithm,
+	$bD->challenge, $bD->challengeTime, $bD->createdAt - 1000, $bD->cookieIssuedAt - 1000,
+));
+check('aged current value is refused before the refresh', !$serverD->boundCookieMatches($serverD->getBinding(ctx($sidD)), ctx($sidD, [], ['__Host-dbsc' => $cookieD1])));
+$chalD = $serverD->issueRefreshChallenge(ctx($sidD));
+preg_match('/^"([^"]+)"; id="([^"]+)"$/', $chalD->headers['Secure-Session-Challenge'], $cmd);
+$cookieD2 = $serverD->refresh($devD->refreshJwt($cmd[1]), ctx($sidD, ['Sec-Secure-Session-Id' => $cmd[2]]))->cookies[0]->value;
+$bD2 = $serverD->getBinding(ctx($sidD));
+check('refresh resets cookieIssuedAt to now', abs($bD2->cookieIssuedAt - time()) <= 2);
+check('rotated value matches after the refresh reset the deadline', $serverD->boundCookieMatches($bD2, ctx($sidD, [], ['__Host-dbsc' => $cookieD2])));
+check('the aged value it replaced stays refused as the previous value', !$serverD->boundCookieMatches($bD2, ctx($sidD, [], ['__Host-dbsc' => $cookieD1])));
 
 $chal2 = $server->issueRefreshChallenge(ctx($sid));
 preg_match('/^"([^"]+)"; id="([^"]+)"$/', $chal2->headers['Secure-Session-Challenge'], $cm2);
