@@ -340,8 +340,9 @@ check(
 
 // A record written by an older library version predates the rotation-overlap fields. It must
 // decode WITHOUT throwing (it is fully valid) and default to "no previous-value overlap":
-// strict current-value match only, cookieIssuedAt falling back to createdAt. Graceful and
-// fail-closed — never a lockout, never a fail-open.
+// strict current-value match only, cookieIssuedAt falling back to createdAt. Fail-closed,
+// never a fail-open: with no known issue time the current cookie counts as expired once the
+// session is older than the cookie lifetime (see Binding::fromJson()).
 $legacyJson = '{"userId":"u","sessionIdentifier":"s","cookieValue":"c","publicKeyPem":"p","algorithm":"a","challenge":"x","challengeTime":1,"createdAt":7}';
 $legacy = Binding::fromJson($legacyJson);
 check(

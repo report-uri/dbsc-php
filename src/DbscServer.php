@@ -282,7 +282,7 @@ final class DbscServer
 			$this->audit->log(
 				$enforcementTerminated ? self::EVENT_ENFORCEMENT_TERMINATED : self::EVENT_REVOKED,
 				$enforcementTerminated
-					? 'DBSC enforcement terminated session (cookie missing or mismatched).'
+					? 'DBSC enforcement terminated session (cookie missing, mismatched or expired).'
 					: 'DBSC session revoked.',
 				$ctx->userId,
 			);
